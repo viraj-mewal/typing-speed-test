@@ -1,26 +1,25 @@
 from tkinter import *
-import threading
-import random
 import time
+import random
 
 '''`
 Formulas :-
-Gross Speed / WPM - (characters/5)/time [time in min]
-Net Speed :- ((characters/5)/time) - errors
-Accuracy :-  (Net Speed/Gross Speed ) * 100
+WPM - (characters/5)/time [time in min]
+Accuracy :-  ((characters typed - errors) / characters typed) * 100
 '''
 sentence_list = []
 
 class changeWindow:
-    def __init__(self):
+    def __init__(self, app):
+        self.app = app
         self.radio_font = ("Comic Sans MS",15,'bold')
         self.font = ("Comic Sans MS",20,"bold")
-        self.win = Tk()
+        self.win = Toplevel()
         self.win.title("change")
         self.win.configure(bg='black')
         self.win.resizable(False, False)
         self.draw()
-        self.win.mainloop()
+        self.win.grab_set()
 
     def draw(self):
         self.label = Label(self.win, text="Select Word Length", bg='black', fg='white', font=self.font)
@@ -48,35 +47,21 @@ class changeWindow:
         self.l = self.magic(self.para_txt, int(self.word_length))
         sentence_list = self.l
         self.win.destroy()
-        Window(True)
+        self.app.custom_reset()
+        self.app.entry.focus()
 
     def magic(self, s, no):
-        l = []
-        n = no
-        words = s.split(' ')
-        temp_str = ''
-        for i, e in enumerate(words):
-            if i%n == 0 and not i == 0:
-                if len(temp_str.strip().split(' ')) == n:
-                    l.append(temp_str.strip())
-                    temp_str = ''
-                    temp_str += e + ' '
-                else:
-                    break
-            else:
-                temp_str += e + ' '
-
-        return l
+        words = s.split()
+        return [' '.join(words[i:i+no]) for i in range(0, len(words)-no+1, no)]
 
 class InfoWindow:
     def __init__(self):
-        self.win = Tk()
+        self.win = Toplevel()
         self.win.title("INFO")
         self.win.iconbitmap("icon.ico")
         self.win.resizable(False, False)
         self.win.configure(bg="black")
         self.draw()
-        self.win.mainloop()
 
     def draw(self):
         self.projectName = Label(self.win, text="PROJECT NAME :- ", font=("Helvetica",20), bg="black", fg="white")
@@ -101,7 +86,9 @@ class Window:
         self.words = 20
         self.runned = False
         self.errors = 0
-        self.counter = 0
+        self.keys = 0
+        self.last_text = ''
+        self.job = None
         self.thread_running = False
         self.font = ("Comic Sans MS",20,"bold")
         with open('sent.txt', 'r') as f: self.temp_sentences = f.read().split('\n')
@@ -141,49 +128,50 @@ class Window:
         self.info_btn.grid(row=3, column=2, padx=20, pady=20)
         
     def check(self, event):
-        if event.keycode == 9:
+        if event.keysym == 'Tab':
             self.reset()
             self.entry.focus()
-        
+
     def info(self):
         InfoWindow()
 
     def event(self, event):
-        if event.keycode == 9:
-            self.reset()
-            self.entry.focus()
-        else:
-            if not self.thread_running and not self.runned:
-                if not event.keycode in [16, 17, 18, 9]:
-                    self.runned = True
-                    self.thread_running = True
-                    self.t = threading.Thread(target=self.threadEvent)
-                    self.t.start()
+        if event.keysym != 'Tab':
+            # count only newly typed characters, so Shift, arrows and Backspace are ignored
+            text = self.entry.get()
+            for i in range(len(self.last_text), len(text)):
+                self.keys += 1
+                if text[i] != self.temp_choice[i:i+1]:
+                    self.errors += 1
+            self.last_text = text
 
-         
+            if not self.runned and text:
+                self.runned = True
+                self.thread_running = True
+                self.start_time = time.perf_counter()
+                self.job = self.win.after(300, self.tick)
+
             if not self.sentence.cget('text').replace('\n', '').startswith(self.entry.get()):
                 self.entry.config(fg='red')
-                self.errors += 1
             else:
                 self.entry.config(fg='black')
             if self.entry.get() == self.temp_choice:
                 self.entry.config(fg='green')
+                self.update_stats()
                 self.thread_running = False
 
-        # print(self.t.is_alive())
 
+    def tick(self):
+        if self.thread_running:
+            self.update_stats()
+            self.job = self.win.after(300, self.tick)
 
-    def threadEvent(self):
-        while self.thread_running:
-            try:
-                self.counter += 0.3
-                time.sleep(0.3)
-                wpm = round((len(self.entry.get().split(" ")) / self.counter)*60, 2)
-                net = round(wpm-self.errors, 2)
-                accuracy = round((net/wpm)*100, 2)
-                self.stats.config(text=f'WPM - {wpm}\n Accuracy - {accuracy}\n Errors - {self.errors}')
-            except:
-                pass
+    def update_stats(self):
+        if self.keys:
+            minutes = (time.perf_counter() - self.start_time) / 60
+            wpm = round((len(self.entry.get()) / 5) / minutes, 2)
+            accuracy = round(((self.keys - self.errors) / self.keys) * 100, 2)
+            self.stats.config(text=f'WPM - {wpm}\n Accuracy - {accuracy}\n Errors - {self.errors}')
 
 
     def createSent(self):
@@ -205,10 +193,14 @@ class Window:
         return lst
 
     def reset(self):
+        if self.job:
+            self.win.after_cancel(self.job)
+            self.job = None
         self.thread_running = False
         self.runned = False
         self.errors = 0
-        self.counter = 0
+        self.keys = 0
+        self.last_text = ''
         self.choice = random.choice(self.sentences)
         self.temp_choice = self.temp_sentences[self.sentences.index(self.choice)]
         self.sentence.config(text=self.choice)
@@ -217,22 +209,13 @@ class Window:
 
     def change(self):
         global sentence_list
-        self.win.destroy()
-        self.new_class = changeWindow()
+        self.new_class = changeWindow(self)
     
     def custom_reset(self):
         global sentence_list
         self.temp_sentences = sentence_list
         self.sentences = self.createSent()
-        self.thread_running = False
-        self.runned = False
-        self.errors = 0
-        self.counter = 0
-        self.choice = random.choice(self.sentences)
-        self.temp_choice = self.temp_sentences[self.sentences.index(self.choice)]
-        self.sentence.config(text=self.choice)
-        self.entry.delete(0, END)
-        self.stats.config(text=f'WPM - 00\n Accuracy - 00\n Errors - 00')
+        self.reset()
 
 
 if __name__ == '__main__':
